@@ -35,6 +35,33 @@ demo creator so every screen is populated immediately.
 
 ---
 
+## Run it as a standalone app (Windows `.exe`)
+
+For a double-click experience with **no Python required on the machine**, there's
+a single packaged executable:
+
+```
+dist/SocialBond.exe
+```
+
+Double-click it. A small console window shows the URL, your browser opens to the
+dashboard automatically, and your data is stored at
+`%LOCALAPPDATA%\SocialBond` (the SQLite DB + encrypted token key). To stop the
+app, close that console window (or press Ctrl+C in it). It's a normal local
+server — only your machine can reach it.
+
+**Rebuild it yourself** (after changing the code) with Python 3.10+ installed:
+
+```
+build_exe.bat
+```
+
+That bundles `run.py`, the `web/` assets, and the schema into a fresh
+`dist/SocialBond.exe` via PyInstaller. The packaging is dependency-free apart
+from the build tool, so the exe is small (~9 MB) and reliable.
+
+---
+
 ## What you can do in demo mode
 
 Everything is live and interactive against a local SQLite database:

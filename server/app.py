@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
+import threading
 import traceback
+import webbrowser
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -336,10 +339,14 @@ def run() -> None:
     bootstrap()
     httpd = ThreadingHTTPServer((config.HOST, config.PORT), Handler)
     mode = "DEMO" if config.DEMO_MODE else "LIVE"
+    url = f"http://{config.HOST}:{config.PORT}"
     print(f"\n  SocialBond v{config.VERSION}  [{mode} mode]")
-    print(f"  Dashboard:  http://{config.HOST}:{config.PORT}")
+    print(f"  Dashboard:  {url}")
     print(f"  Data dir:   {config.DATA_DIR}")
     print("  Press Ctrl+C to stop.\n", flush=True)
+    # Open the browser automatically when launched as the packaged exe.
+    if config.FROZEN or os.environ.get("SOCIALBOND_OPEN_BROWSER"):
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

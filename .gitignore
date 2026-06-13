@@ -13,6 +13,11 @@ __pycache__/
 .venv/
 venv/
 
+# PyInstaller build artifacts (the built exe in dist/ is a deliverable; keep it)
+build/
+*.spec
+*.manifest
+
 # OS / editor
 .DS_Store
 *.swp

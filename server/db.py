@@ -8,11 +8,8 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
-from pathlib import Path
 
 from . import config
-
-_SCHEMA = Path(__file__).resolve().parent / "schema.sql"
 
 
 def connect() -> sqlite3.Connection:
@@ -42,7 +39,7 @@ def init_db() -> bool:
     """Create tables if needed. Returns True when the DB was freshly created."""
     fresh = not config.DB_PATH.exists()
     with cursor() as conn:
-        conn.executescript(_SCHEMA.read_text())
+        conn.executescript(config.SCHEMA_PATH.read_text())
     return fresh
 
 

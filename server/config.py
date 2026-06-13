@@ -10,11 +10,35 @@ from __future__ import annotations
 import os
 import secrets
 import stat
+import sys
 from pathlib import Path
 
-APP_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("SOCIALBOND_DATA_DIR", APP_ROOT / "data"))
-WEB_DIR = APP_ROOT / "web"
+# When packaged with PyInstaller (--onefile), read-only assets are unpacked to a
+# temporary dir (sys._MEIPASS); the writable database must live elsewhere.
+FROZEN = getattr(sys, "frozen", False)
+if FROZEN:
+    RESOURCE_ROOT = Path(sys._MEIPASS)            # bundled web/ + schema.sql
+    APP_ROOT = Path(sys.executable).resolve().parent
+else:
+    RESOURCE_ROOT = Path(__file__).resolve().parent.parent
+    APP_ROOT = RESOURCE_ROOT
+
+WEB_DIR = RESOURCE_ROOT / "web"
+SCHEMA_PATH = RESOURCE_ROOT / "server" / "schema.sql"
+
+
+def _default_data_dir() -> Path:
+    env = os.environ.get("SOCIALBOND_DATA_DIR")
+    if env:
+        return Path(env)
+    if FROZEN:
+        # a stable, always-writable per-user location for the exe
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or str(Path.home())
+        return Path(base) / "SocialBond"
+    return APP_ROOT / "data"
+
+
+DATA_DIR = _default_data_dir()
 DB_PATH = DATA_DIR / "socialbond.db"
 SECRET_PATH = DATA_DIR / ".secret"
 
