@@ -18,11 +18,12 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import config, db
+from . import config, credentials, db
 from .platforms import demo_data
 from .services import accounts as accounts_svc
 from .services import activity as activity_svc
 from .services import analytics as analytics_svc
+from .services import ingest as ingest_svc
 from .services import reconcile as reconcile_svc
 from .services import videos as videos_svc
 
@@ -109,15 +110,89 @@ def _expire(req: Request):
     return accounts_svc.simulate_expiry(_platform_or_400(req.params["platform"]))
 
 
+@route("GET", r"/api/credentials")
+def _credentials_all(req: Request):
+    with db.cursor() as conn:
+        data_mode = db.get_setting(conn, "data_mode", "demo")
+    return {"credentials": [credentials.status(p) for p in config.PLATFORMS],
+            "redirect_base": f"http://{config.HOST}:{config.PORT}",
+            "data_mode": data_mode}
+
+
+@route("POST", r"/api/accounts/(?P<platform>[a-z]+)/credentials")
+def _save_credentials(req: Request):
+    platform = _platform_or_400(req.params["platform"])
+    body = req.body or {}
+    client_id = (body.get("client_id") or "").strip()
+    if not client_id:
+        raise ApiError(400, "Client ID is required")
+    credentials.save(platform, client_id, (body.get("client_secret") or "").strip(),
+                     body.get("redirect_uri"), body.get("extra"))
+    credentials.set_live(platform, True)
+    return credentials.status(platform)
+
+
+@route("POST", r"/api/accounts/(?P<platform>[a-z]+)/credentials/clear")
+def _clear_credentials(req: Request):
+    platform = _platform_or_400(req.params["platform"])
+    accounts_svc.disconnect(platform)
+    credentials.clear(platform)
+    return {"ok": True, "platform": platform}
+
+
+@route("GET", r"/api/accounts/(?P<platform>[a-z]+)/diagnose")
+def _diagnose(req: Request):
+    return accounts_svc.diagnose(_platform_or_400(req.params["platform"]))
+
+
+@route("POST", r"/api/accounts/(?P<platform>[a-z]+)/import")
+def _import_videos(req: Request):
+    platform = _platform_or_400(req.params["platform"])
+    try:
+        return ingest_svc.import_videos(platform)
+    except ValueError as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", r"/api/demo/start-fresh")
+def _start_fresh(req: Request):
+    return accounts_svc.start_fresh()
+
+
+def _log_oauth(platform: str, ok: bool, message: str) -> None:
+    import datetime
+    try:
+        with db.cursor() as conn:
+            conn.execute(
+                "INSERT INTO api_log(ts, platform, endpoint, method, ok, status, units_cost,"
+                " latency_ms, message) VALUES(?,?,?,?,?,?,?,?,?)",
+                (datetime.datetime.now(datetime.timezone.utc).isoformat(), platform,
+                 f"/{platform}/oauth/callback", "GET", 1 if ok else 0,
+                 200 if ok else 400, 0, 0, message))
+    except Exception:
+        pass
+
+
 @route("GET", r"/api/oauth/(?P<platform>[a-z]+)/callback")
 def _oauth_callback(req: Request):
+    from urllib.parse import quote
     platform = _platform_or_400(req.params["platform"])
+    provider_error = req.query.get("error") or req.query.get("error_description")
     code = req.query.get("code")
     state = req.query.get("state")
+    if provider_error:
+        _log_oauth(platform, False, f"provider error: {provider_error}")
+        return Redirect(f"/#/connections?oauth_error={quote(str(provider_error)[:160])}")
     if not code or not state:
-        raise ApiError(400, "missing code/state")
-    accounts_svc.complete_oauth(platform, code, state)
-    return Redirect("/#/connections")
+        _log_oauth(platform, False, "callback hit but missing code/state")
+        return Redirect("/#/connections?oauth_error=missing_code_or_state")
+    try:
+        accounts_svc.complete_oauth(platform, code, state)
+        _log_oauth(platform, True, "real token stored")
+        return Redirect("/#/connections?oauth=ok")
+    except Exception as e:  # noqa: BLE001 — surface to the UI, never a blank 500
+        _log_oauth(platform, False, f"{type(e).__name__}: {e}")
+        return Redirect(f"/#/connections?oauth_error={quote(str(e)[:160])}")
 
 
 @route("GET", r"/api/analytics")
@@ -214,8 +289,15 @@ def _demo_seed(req: Request):
 # ---------------------------------------------------------------------------
 def seed_if_empty(force: bool = False) -> None:
     with db.cursor() as conn:
+        mode = db.get_setting(conn, "data_mode")
         count = conn.execute("SELECT COUNT(*) c FROM account").fetchone()["c"]
         work_count = conn.execute("SELECT COUNT(*) c FROM work").fetchone()["c"]
+    # never auto-repopulate demo data once the user has switched to live data
+    if not force and mode == "live":
+        return
+    if force:
+        with db.cursor() as conn:
+            db.set_setting(conn, "data_mode", "demo")
     if count == 0 and work_count == 0:
         with db.cursor() as conn:
             demo_data.seed(conn)
@@ -311,8 +393,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        if rel == "index.html" or target.name == "index.html":
-            self.send_header("Cache-Control", "no-cache")
+        # Never cache: assets load instantly from localhost, and stale cached JS
+        # after an app update is worse than a re-fetch.
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.end_headers()
         self.wfile.write(data)
 

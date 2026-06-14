@@ -14,20 +14,31 @@ import { currentTheme, setTheme } from "../theme.js";
 import { pageHeader } from "../ui.js";
 
 export async function render(ctx, main) {
+  if (ctx.query && (ctx.query.oauth || ctx.query.oauth_error)) {
+    if (ctx.query.oauth === "ok") toast("Connected — real token stored", "success", 5000);
+    else if (ctx.query.oauth_error) toast("Connect failed: " + decodeURIComponent(ctx.query.oauth_error), "error", 13000);
+    delete ctx.query.oauth;
+    delete ctx.query.oauth_error;
+  }
   mount(main, skeleton());
-  let accounts, recon;
+  let accounts, recon, creds;
   try {
     accounts = await get("accounts", api.accounts);
     recon = await get("reconcile", api.reconcile);
+    creds = await get("credentials", api.credentials);
   } catch (e) {
     return mount(main, h("div.page", banner({ kind: "danger", title: "Couldn't load connections", sub: e.message })));
   }
+  const credBy = {};
+  creds.credentials.forEach((c) => (credBy[c.platform] = c));
+  const dataMode = creds.data_mode;
 
   const reload = () => { invalidate(); render(ctx, main); };
   const page = h("div.page",
     pageHeader("Connections", "Link your accounts, manage tokens, and back-fill old videos"),
+    liveSetupCard(dataMode, reload),
     h("div.grid", { style: { gridTemplateColumns: "1fr" } },
-      ...accounts.accounts.map((a) => connectionCard(a, reload))),
+      ...accounts.accounts.map((a) => connectionCard(a, credBy[a.platform] || {}, reload))),
     reconcileSection(recon, reload),
     appearanceCard(),
     store.health && store.health.demo_mode ? demoCard(reload) : null);
@@ -35,10 +46,40 @@ export async function render(ctx, main) {
   mount(main, page);
 }
 
+// ---- bring-your-own-accounts setup ---------------------------------------
+function liveSetupCard(dataMode, reload) {
+  if (dataMode === "live") {
+    return banner({
+      kind: null,
+      title: "You're using your own data",
+      sub: "Demo data is off. Set up and connect each platform below.",
+    });
+  }
+  return h("div.card.card-pad", { style: { borderColor: "var(--accent)" } },
+    h("div", { style: { display: "flex", alignItems: "flex-start", gap: "12px" } },
+      h("span.icon", { html: ICONS.sparkle, style: { color: "var(--accent)", display: "grid", placeItems: "center", marginTop: "2px" } }),
+      h("div", { style: { flex: "1" } },
+        h("div", { style: { fontWeight: "640", marginBottom: "4px" } }, "Connect your own accounts"),
+        h("p", { style: { color: "var(--text-muted)", fontSize: "var(--fs-sm)", margin: "0 0 14px", maxWidth: "640px" } },
+          "You're viewing demo data. To use your real accounts you'll create a developer app on each platform and paste its credentials into the card below (expand “Set up real API access”). Start by clearing the demo content."),
+        h("button.btn.btn-primary.btn-sm", {
+          onClick: async () => {
+            if (!confirm("This clears the demo data so you can add your own accounts. Continue?")) return;
+            try {
+              await api.startFresh();
+              invalidate();
+              toast("Demo data cleared — add your accounts below", "success");
+              reload();
+            } catch (e) { toast(e.message, "error"); }
+          },
+        }, "Start fresh — clear demo data"))));
+}
+
 // ---- connection cards -----------------------------------------------------
-function connectionCard(a, reload) {
+function connectionCard(a, cred, reload) {
+  const live = !!cred.live;
   const expiryNote = () => {
-    if (a.status === "disconnected") return "Not connected";
+    if (a.status === "disconnected") return live ? "Ready to connect" : "Not connected";
     if (a.status === "expired") return "Token expired — re-authorize to resume";
     if (a.token_expires_at) {
       const days = Math.round((new Date(a.token_expires_at) - Date.now()) / 86400000);
@@ -47,23 +88,31 @@ function connectionCard(a, reload) {
     return "Connected";
   };
 
-  return h("div.card.conn-card",
-    avatar(a.label, a.connected || a.status === "expired" ? pColor(a.platform) : "var(--text-faint)"),
-    h("div.conn-info",
-      h("div.conn-name", a.label, a.handle ? h("span", { style: { color: "var(--text-faint)", fontWeight: "400", marginLeft: "8px", fontSize: "var(--fs-sm)" } }, a.handle) : null),
-      h("div.conn-meta",
-        statusBadge(a.status),
-        h("span", expiryNote()),
-        a.last_refreshed_at && a.status !== "disconnected"
-          ? h("span", { style: { color: "var(--text-faint)" } }, "· refreshed " + relativeTime(a.last_refreshed_at))
-          : null)),
-    h("div.conn-actions", ...connActions(a, reload)));
+  return h("div.card",
+    h("div.conn-card",
+      avatar(a.label, a.connected || a.status === "expired" ? pColor(a.platform) : "var(--text-faint)"),
+      h("div.conn-info",
+        h("div.conn-name", a.label,
+          a.handle ? h("span", { style: { color: "var(--text-faint)", fontWeight: "400", marginLeft: "8px", fontSize: "var(--fs-sm)" } }, a.handle) : null,
+          live ? badge("Live API", "accent") : badge("Demo")),
+        h("div.conn-meta",
+          statusBadge(a.status),
+          h("span", expiryNote()),
+          a.last_refreshed_at && a.status !== "disconnected"
+            ? h("span", { style: { color: "var(--text-faint)" } }, "· refreshed " + relativeTime(a.last_refreshed_at))
+            : null)),
+      h("div.conn-actions", ...connActions(a, cred, reload))),
+    credentialPanel(a, cred, reload));
 }
 
-function connActions(a, reload) {
+function connActions(a, cred, reload) {
   const acts = [];
   if (a.status === "connected") {
-    if (store.health && store.health.demo_mode) {
+    if (cred.live) {
+      acts.push(h("button.btn.btn-sm.btn-primary", { onClick: () => doImport(a, reload) },
+        icon(ICONS.videos), "Import my videos"));
+    }
+    if (store.health && store.health.demo_mode && !cred.live) {
       acts.push(h("button.btn.btn-sm.btn-ghost", {
         title: "Demo: make this token look expired",
         onClick: async () => { await api.simulateExpiry(a.platform); toast(`${a.label} token expired (demo)`, "info"); reload(); },
@@ -74,9 +123,107 @@ function connActions(a, reload) {
     acts.push(h("button.btn.btn-sm.btn-primary", { onClick: () => doConnect(a, reload, true) }, icon(ICONS.refresh), "Re-authorize"));
     acts.push(h("button.btn.btn-sm.btn-danger.btn-ghost", { onClick: () => doDisconnect(a, reload) }, "Remove"));
   } else {
-    acts.push(h("button.btn.btn-sm.btn-primary", { onClick: () => doConnect(a, reload, false) }, icon(ICONS.link), "Connect"));
+    const canConnect = !cred.live || (cred.configured && cred.has_secret);
+    acts.push(h("button.btn.btn-sm.btn-primary",
+      { disabled: !canConnect, title: canConnect ? "" : "Add API credentials first",
+        onClick: () => doConnect(a, reload, false) },
+      icon(ICONS.link), cred.live ? "Connect (real)" : "Connect"));
   }
   return acts;
+}
+
+// expandable developer-credentials form (real API access)
+function credentialPanel(a, cred, reload) {
+  const platform = a.platform;
+  const idLabel = platform === "tiktok" ? "Client Key" : platform === "instagram" ? "App ID" : "Client ID";
+  const secretLabel = platform === "instagram" ? "App Secret" : "Client Secret";
+  const redirect = cred.redirect_uri || "";
+
+  const idInput = h("input.field", { type: "text", value: cred.client_id || "",
+    placeholder: `Paste your ${idLabel}`, autocomplete: "off", spellcheck: "false" });
+  const secretInput = h("input.field", { type: "password", autocomplete: "off",
+    placeholder: cred.has_secret ? "•••••• (leave blank to keep current)" : `Paste your ${secretLabel}` });
+  const redirectInput = h("input.field", { type: "text", value: redirect,
+    autocomplete: "off", spellcheck: "false" });
+
+  const redirectHint = platform === "tiktok"
+    ? "TikTok rejects localhost. Host the bridge page on your own https domain (see guide), then put that URL here AND in TikTok — they must match exactly."
+    : "Register this exact URL in the developer portal. Use the Copy button so it matches exactly.";
+
+  const save = h("button.btn.btn-sm.btn-primary", {
+    onClick: async () => {
+      const cid = idInput.value.trim();
+      if (!cid) { toast(`Enter the ${idLabel}`, "error"); return; }
+      try {
+        await api.saveCredentials(platform, {
+          client_id: cid, client_secret: secretInput.value.trim(),
+          redirect_uri: redirectInput.value.trim() || redirect });
+        invalidate();
+        toast(`${a.label} credentials saved — now click “Connect (real)”`, "success", 6000);
+        reload();
+      } catch (e) { toast(e.message, "error"); }
+    },
+  }, cred.configured ? "Update credentials" : "Save & enable live");
+
+  return h("details.cred-panel", { open: false },
+    h("summary.cred-summary",
+      icon(ICONS.plug),
+      h("span", cred.live ? "Real API access · configured" : "Set up real API access"),
+      icon(ICONS.chevronDown, "cred-chevron")),
+    h("div.cred-body",
+      h("label.cred-label", "Redirect URI"),
+      h("div.copy-row",
+        redirectInput,
+        h("button.btn.btn-sm", { onClick: () => copy(redirectInput.value) }, "Copy")),
+      h("div.cred-hint", { style: { marginTop: "5px" } }, redirectHint),
+      h("label.cred-label", idLabel),
+      idInput,
+      h("label.cred-label", secretLabel),
+      secretInput,
+      h("div", { style: { display: "flex", gap: "8px", marginTop: "12px", alignItems: "center" } },
+        save,
+        cred.configured
+          ? h("button.btn.btn-sm.btn-ghost.btn-danger", {
+              onClick: async () => {
+                if (!confirm(`Remove ${a.label} API credentials and disconnect?`)) return;
+                await api.clearCredentials(platform); invalidate();
+                toast(`${a.label} reverted to demo`, "info"); reload();
+              },
+            }, "Remove")
+          : null,
+        h("a.cred-doclink", { href: docUrl(platform), target: "_blank", rel: "noopener" },
+          "Where do I get these?", icon(ICONS.external)))));
+}
+
+function docUrl(platform) {
+  return {
+    tiktok: "https://developers.tiktok.com/apps",
+    instagram: "https://developers.facebook.com/apps",
+    youtube: "https://console.cloud.google.com/apis/credentials",
+  }[platform];
+}
+
+function copy(text) {
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(
+    () => toast("Copied", "success", 1500), () => {});
+}
+
+async function doImport(a, reload) {
+  const dismiss = toast(`Importing your ${a.label} videos… ${a.platform === "tiktok"
+    ? "TikTok allows only 6 requests/min, so this can take a minute — it waits automatically."
+    : "this can take a moment."}`, "info", 120000);
+  try {
+    const res = await api.importVideos(a.platform);
+    if (dismiss) dismiss();
+    invalidate();
+    const took = res.elapsed_seconds > 5 ? ` in ${Math.round(res.elapsed_seconds)}s` : "";
+    toast(`Imported ${res.imported} video${res.imported === 1 ? "" : "s"} from ${a.label}${took}` +
+      (res.skipped ? ` (${res.skipped} already tracked)` : ""), "success", 7000);
+    reload();
+  } catch (e) {
+    if (dismiss) dismiss();
+    toast(e.message, "error", 9000);
+  }
 }
 
 async function doConnect(a, reload, isReauth) {

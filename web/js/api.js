@@ -54,4 +54,9 @@ export const api = {
   activity: (limit) => request("GET", `/api/activity?limit=${limit || 60}`),
   reset: () => request("POST", "/api/demo/reset"),
   seed: () => request("POST", "/api/demo/seed"),
+  startFresh: () => request("POST", "/api/demo/start-fresh"),
+  credentials: () => request("GET", "/api/credentials"),
+  saveCredentials: (p, body) => request("POST", `/api/accounts/${p}/credentials`, body),
+  clearCredentials: (p) => request("POST", `/api/accounts/${p}/credentials/clear`),
+  importVideos: (p) => request("POST", `/api/accounts/${p}/import`),
 };

@@ -27,13 +27,16 @@ class PlatformClient:
 
     def __init__(self, account: dict | None = None):
         self.account = account or {}
+        # batch jobs (e.g. import) set this so calls wait out the rate limit
+        # instead of failing
+        self.wait_on_limit = False
 
     # -- the choke point ----------------------------------------------------
     def _logged(self, endpoint: str, units: int, fn, method: str = "GET"):
         """Reserve quota, run `fn`, time it, and log the outcome to api_log."""
         start = time.time()
         try:
-            ratelimit.consume(self.platform, units)
+            ratelimit.consume(self.platform, units, wait=self.wait_on_limit)
         except ratelimit.RateLimitError as exc:
             self._log(endpoint, method, ok=False, status=429, units=0,
                       latency=0, message=str(exc))

@@ -13,24 +13,48 @@ TikTok count requests.
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from .. import config
+from .. import config, credentials
 from .base import PlatformClient
 
 
 def _http_json(url: str, *, method: str = "GET", headers: dict | None = None,
-               data: dict | None = None) -> dict:
+               data: dict | None = None, json_body: dict | None = None) -> dict:
     body = None
     headers = dict(headers or {})
-    if data is not None:
+    if json_body is not None:
+        body = json.dumps(json_body).encode()
+        headers.setdefault("Content-Type", "application/json")
+    elif data is not None:
         body = urllib.parse.urlencode(data).encode()
         headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        # Surface the platform's actual error body (e.g. why a token was rejected)
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")
+        except Exception:
+            pass
+        msg = detail
+        try:
+            j = json.loads(detail)
+            err = j.get("error")
+            if isinstance(err, dict):  # TikTok / Google style
+                msg = err.get("message") or err.get("code") or err.get("status") or detail
+            elif err:  # OAuth style {"error":"..","error_description":".."}
+                msg = f"{err} {j.get('error_description', '')}".strip()
+        except Exception:
+            pass
+        endpoint = url.split("?")[0]
+        raise RuntimeError(f"{method} {endpoint} -> HTTP {e.code}: {msg[:400]}") from None
 
 
 def _bearer(token: str) -> dict:
@@ -41,6 +65,25 @@ def _access_token(account: dict) -> str:
     return (account or {}).get("access_token", "")
 
 
+def _iso_from_unix(ts) -> str | None:
+    try:
+        return datetime.fromtimestamp(int(ts), tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _parse_iso8601_duration(s: str | None) -> int | None:
+    """'PT1M5S' -> 65 seconds (YouTube contentDetails.duration)."""
+    if not s:
+        return None
+    import re
+    m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", s)
+    if not m:
+        return None
+    h, mi, se = (int(x) if x else 0 for x in m.groups())
+    return h * 3600 + mi * 60 + se
+
+
 class _OAuthMixin:
     oauth_key = ""  # config.PLATFORM_META key
 
@@ -48,7 +91,11 @@ class _OAuthMixin:
         return config.PLATFORM_META[self.platform]["oauth"]
 
     def _creds(self) -> dict:
-        return config.oauth_credentials(self.platform)
+        # credentials stored in-app (encrypted), falling back to env vars
+        c = credentials.get(self.platform)
+        return {"client_id": c.get("client_id", ""),
+                "client_secret": c.get("client_secret", ""),
+                "redirect_uri": c.get("redirect_uri") or credentials.default_redirect(self.platform)}
 
 
 class YouTubeClient(_OAuthMixin, PlatformClient):
@@ -127,6 +174,53 @@ class YouTubeClient(_OAuthMixin, PlatformClient):
                 }
         return out
 
+    def fetch_videos(self) -> list[dict]:
+        tok = _access_token(self.account)
+        ch = self._logged("/youtube/channels.list", 1, lambda: _http_json(
+            "https://www.googleapis.com/youtube/v3/channels"
+            "?part=contentDetails&mine=true", headers=_bearer(tok)))
+        items = ch.get("items") or []
+        if not items:
+            return []
+        uploads = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+        video_ids, snippets, page = [], {}, None
+        while True:
+            def _pl(page=page):
+                url = ("https://www.googleapis.com/youtube/v3/playlistItems"
+                       "?part=contentDetails,snippet&maxResults=50&playlistId=" + uploads)
+                if page:
+                    url += "&pageToken=" + page
+                return _http_json(url, headers=_bearer(tok))
+            data = self._logged("/youtube/playlistItems.list", units=1, fn=_pl)
+            for it in data.get("items", []):
+                vid = it["contentDetails"]["videoId"]
+                video_ids.append(vid)
+                snippets[vid] = it.get("snippet", {})
+            page = data.get("nextPageToken")
+            if not page or len(video_ids) >= 200:
+                break
+        out = []
+        for chunk in (video_ids[i:i + 50] for i in range(0, len(video_ids), 50)):
+            def _v(chunk=chunk):
+                return _http_json(
+                    "https://www.googleapis.com/youtube/v3/videos"
+                    "?part=contentDetails,statistics,snippet&id=" + ",".join(chunk),
+                    headers=_bearer(tok))
+            data = self._logged("/youtube/videos.list", units=1, fn=_v)
+            for it in data.get("items", []):
+                s, sn, cd = it.get("statistics", {}), it.get("snippet", {}), it.get("contentDetails", {})
+                out.append({
+                    "platform_post_id": it["id"],
+                    "platform_url": f"https://youtube.com/watch?v={it['id']}",
+                    "title": sn.get("title"), "caption": sn.get("description"),
+                    "published_at": sn.get("publishedAt"),
+                    "duration_seconds": _parse_iso8601_duration(cd.get("duration")),
+                    "views": int(s["viewCount"]) if "viewCount" in s else None,
+                    "likes": int(s["likeCount"]) if "likeCount" in s else None,
+                    "comments": int(s["commentCount"]) if "commentCount" in s else None,
+                    "shares": None})
+        return out
+
 
 class InstagramClient(_OAuthMixin, PlatformClient):
     platform = "instagram"
@@ -189,6 +283,39 @@ class InstagramClient(_OAuthMixin, PlatformClient):
                              "shares": None}  # shares not exposed for all account types
         return out
 
+    def fetch_videos(self) -> list[dict]:
+        tok = _access_token(self.account)
+        ig_id = (self.account or {}).get("ig_user_id", "me")
+        fields = ("id,caption,media_type,media_product_type,permalink,timestamp,"
+                  "like_count,comments_count")
+        out, after = [], None
+        while True:
+            def _do(after=after):
+                params = {"fields": fields, "limit": 50, "access_token": tok}
+                if after:
+                    params["after"] = after
+                return _http_json(f"https://graph.facebook.com/v19.0/{ig_id}/media?"
+                                  + urllib.parse.urlencode(params))
+            data = self._logged("/instagram/media.list", units=1, fn=_do)
+            for m in data.get("data", []):
+                if m.get("media_type") not in ("VIDEO", "REELS") and \
+                        m.get("media_product_type") != "REELS":
+                    continue
+                out.append({
+                    "platform_post_id": m.get("id"),
+                    "platform_url": m.get("permalink"),
+                    "title": (m.get("caption") or "Untitled")[:120],
+                    "caption": m.get("caption"),
+                    "published_at": m.get("timestamp"),
+                    "duration_seconds": None,
+                    "views": None, "likes": m.get("like_count"),
+                    "comments": m.get("comments_count"), "shares": None})
+            cursors = (data.get("paging", {}) or {}).get("cursors", {}) or {}
+            after = cursors.get("after")
+            if not (data.get("paging", {}) or {}).get("next") or len(out) >= 200:
+                break
+        return out
+
 
 class TikTokClient(_OAuthMixin, PlatformClient):
     platform = "tiktok"
@@ -246,10 +373,39 @@ class TikTokClient(_OAuthMixin, PlatformClient):
             return _http_json(
                 "https://open.tiktokapis.com/v2/video/query/?fields="
                 "id,view_count,like_count,comment_count,share_count",
-                method="POST", headers={**_bearer(tok), "Content-Type": "application/json"},
-                data={"filters": {"video_ids": platform_post_ids}})
+                method="POST", headers=_bearer(tok),
+                json_body={"filters": {"video_ids": platform_post_ids}})
         data = self._logged("/tiktok/video.query", units=1, fn=_do)
         for v in data.get("data", {}).get("videos", []):
             out[v["id"]] = {"views": v.get("view_count"), "likes": v.get("like_count"),
                             "comments": v.get("comment_count"), "shares": v.get("share_count")}
+        return out
+
+    def fetch_videos(self) -> list[dict]:
+        tok = _access_token(self.account)
+        fields = ("id,title,video_description,duration,create_time,share_url,"
+                  "view_count,like_count,comment_count,share_count")
+        out, cursor = [], None
+        while True:
+            def _do(cursor=cursor):
+                body = {"max_count": 20}
+                if cursor:
+                    body["cursor"] = cursor
+                return _http_json(
+                    "https://open.tiktokapis.com/v2/video/list/?fields=" + fields,
+                    method="POST", headers=_bearer(tok), json_body=body)
+            data = self._logged("/tiktok/video.list", units=1, fn=_do).get("data", {})
+            for v in data.get("videos", []):
+                out.append({
+                    "platform_post_id": v.get("id"),
+                    "platform_url": v.get("share_url"),
+                    "title": v.get("title") or v.get("video_description") or "Untitled",
+                    "caption": v.get("video_description"),
+                    "published_at": _iso_from_unix(v.get("create_time")),
+                    "duration_seconds": v.get("duration"),
+                    "views": v.get("view_count"), "likes": v.get("like_count"),
+                    "comments": v.get("comment_count"), "shares": v.get("share_count")})
+            cursor = data.get("cursor")
+            if not data.get("has_more") or len(out) >= 200:
+                break
         return out

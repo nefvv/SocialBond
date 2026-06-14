@@ -5,7 +5,7 @@ import json
 import secrets
 from datetime import datetime, timezone
 
-from .. import config, crypto, db
+from .. import config, credentials, crypto, db
 from ..platforms import get_client
 
 
@@ -105,7 +105,8 @@ def begin_connect(platform: str) -> dict:
             "INSERT INTO oauth_state(state, platform, code_verifier, created_at) "
             "VALUES(?,?,?,?)", (state, platform, verifier, _now().isoformat()))
 
-    if config.DEMO_MODE:
+    if not credentials.is_live(platform):
+        # demo/simulated connection — completes in-process, no redirect
         tokens = client.exchange_code("demo-code", verifier)
         info = config.PLATFORM_META[platform]
         with db.cursor() as conn:
@@ -190,25 +191,75 @@ def ensure_fresh_token(conn, row: dict) -> dict:
     """Auto-refresh a token nearing expiry (FR-2). Returns access creds for a client."""
     tokens = decrypt_tokens(row)
     exp = _parse(row["token_expires_at"])
-    near = exp and (exp - _now()).total_seconds() < 86400  # within a day
+    # only refresh when actually close to expiry, so a freshly issued token is
+    # used as-is (a TikTok token is valid 24h; refreshing it immediately was both
+    # wasteful and a failure surface)
+    near = exp and (exp - _now()).total_seconds() < 600  # within 10 minutes
     if near and tokens.get("refresh_token"):
         client = get_client(row["platform"], {"access_token": tokens.get("access_token")})
         try:
             new = client.refresh_tokens(tokens["refresh_token"])
-            _store_tokens(conn, row["platform"], new, row["display_name"], row["handle"])
-            tokens = decrypt_tokens(
-                conn.execute("SELECT * FROM account WHERE platform=?",
-                             (row["platform"],)).fetchone())
+            if new.get("access_token"):  # never overwrite a good token with an empty one
+                _store_tokens(conn, row["platform"], new, row["display_name"], row["handle"])
+                tokens = decrypt_tokens(
+                    conn.execute("SELECT * FROM account WHERE platform=?",
+                                 (row["platform"],)).fetchone())
         except Exception:
             pass  # surfaced as stale data, not a crash (NFR-2)
     return tokens
 
 
+_CONTENT_TABLES = ("recon_proposal_member", "recon_proposal", "recon_candidate",
+                   "metric_history", "metrics", "platform_post", "work",
+                   "account_snapshot", "api_log", "oauth_state", "account")
+
+
+def diagnose(platform: str) -> dict:
+    """Non-destructive connection diagnostic: what scopes were granted, a token
+    preview, and the raw result of a live profile call (with the platform's own
+    error text). Used to debug a real connection."""
+    with db.cursor() as conn:
+        row = conn.execute("SELECT * FROM account WHERE platform=?", (platform,)).fetchone()
+    if not row:
+        return {"platform": platform, "connected": False, "note": "account not connected"}
+    row = dict(row)
+    tokens = decrypt_tokens(row)
+    at = tokens.get("access_token") or ""
+    out = {
+        "platform": platform,
+        "status": effective_status(row),
+        "token_expires_at": row["token_expires_at"],
+        "requested_scope": ",".join(config.PLATFORM_META[platform]["oauth"]["scopes"]),
+        "granted_scope": tokens.get("scope"),
+        "access_token_len": len(at),
+        "access_token_preview": (at[:6] + "…" + at[-4:]) if len(at) > 12 else (at or None),
+        "has_refresh_token": bool(tokens.get("refresh_token")),
+        "credentials": credentials.status(platform),
+    }
+    client = get_client(platform, {"access_token": at})
+    try:
+        out["live_profile_call"] = {"ok": True, "result": client.fetch_profile()}
+    except Exception as e:  # noqa: BLE001
+        out["live_profile_call"] = {"ok": False, "error": str(e)}
+    return out
+
+
 def reset_demo() -> dict:
     """Wipe all data back to the first-run empty state (demo convenience)."""
     with db.cursor() as conn:
-        for table in ("recon_proposal_member", "recon_proposal", "recon_candidate",
-                      "metric_history", "metrics", "platform_post", "work",
-                      "account_snapshot", "api_log", "oauth_state", "account", "setting"):
+        for table in (*_CONTENT_TABLES, "setting"):
             conn.execute(f"DELETE FROM {table}")
     return {"reset": True}
+
+
+def start_fresh() -> dict:
+    """Clear demo content and switch to 'bring your own data' mode.
+
+    Preserves saved developer-app credentials, and sets data_mode=live so the
+    demo seed never repopulates on the next launch.
+    """
+    with db.cursor() as conn:
+        for table in _CONTENT_TABLES:
+            conn.execute(f"DELETE FROM {table}")
+        db.set_setting(conn, "data_mode", "live")
+    return {"ok": True, "mode": "live"}

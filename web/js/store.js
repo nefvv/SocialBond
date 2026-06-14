@@ -71,10 +71,14 @@ export function toast(message, kind = "info", timeout = 3800) {
   const ic = kind === "success" ? ICONS.check : kind === "error" ? ICONS.alert : ICONS.info;
   const el = h("div.toast.toast-" + kind, h("span.t-icon", { html: ic }), h("span", message));
   host.appendChild(el);
+  let removed = false;
   const remove = () => {
+    if (removed) return;
+    removed = true;
     el.classList.add("out");
     setTimeout(() => el.remove(), 200);
   };
   setTimeout(remove, timeout);
   el.addEventListener("click", remove);
+  return remove; // caller can dismiss early
 }

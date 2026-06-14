@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS setting (
     value TEXT
 );
 
+-- Developer-app OAuth credentials the user pastes in to connect a real account.
+-- client_secret is encrypted at rest (same scheme as tokens). `live=1` switches
+-- that platform from synthesised demo data to the real API.
+CREATE TABLE IF NOT EXISTS platform_app (
+    platform      TEXT PRIMARY KEY,           -- tiktok | instagram | youtube
+    client_id     TEXT,
+    client_secret TEXT,                        -- encrypted
+    redirect_uri  TEXT,
+    extra         TEXT,                        -- encrypted JSON, platform-specific
+    live          INTEGER NOT NULL DEFAULT 0,
+    updated_at    TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_post_work ON platform_post(work_id);
 CREATE INDEX IF NOT EXISTS idx_hist_post ON metric_history(platform_post_id);
 CREATE INDEX IF NOT EXISTS idx_snap_acct ON account_snapshot(account_id);

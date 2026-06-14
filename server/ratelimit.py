@@ -49,18 +49,31 @@ def _used(platform: str, now: float) -> int:
     return sum(units for _, units in _events[platform])
 
 
-def consume(platform: str, units: int = 1) -> None:
-    """Reserve `units` of quota, or raise RateLimitError if it would overflow."""
-    meta = config.PLATFORM_META[platform]["rate_limit"]
-    limit = meta["limit"]
-    with _lock:
-        now = time.time()
-        used = _used(platform, now)
-        if used + units > limit:
+def consume(platform: str, units: int = 1, wait: bool = False,
+            max_wait: float = 150.0) -> None:
+    """Reserve `units` of quota.
+
+    With wait=False, raises RateLimitError immediately if it would overflow.
+    With wait=True, blocks (up to max_wait) until quota frees up, then reserves —
+    used by long batch jobs like video import so they ride out the per-minute
+    limit instead of failing.
+    """
+    limit = config.PLATFORM_META[platform]["rate_limit"]["limit"]
+    deadline = time.time() + max_wait
+    while True:
+        with _lock:
+            now = time.time()
+            used = _used(platform, now)
+            if used + units <= limit:
+                _events[platform].append((now, units))
+                return
             q = _events[platform]
-            retry_after = _window(platform) - (now - q[0][0]) if q else _window(platform)
+            retry_after = (_window(platform) - (now - q[0][0])) if q else _window(platform)
+            retry_after = max(retry_after, 0.5)
+        remaining = deadline - time.time()
+        if not wait or remaining <= 0:
             raise RateLimitError(platform, max(retry_after, 1.0))
-        _events[platform].append((now, units))
+        time.sleep(min(retry_after + 0.1, remaining))
 
 
 def status(platform: str) -> dict:

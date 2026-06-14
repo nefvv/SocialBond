@@ -525,6 +525,44 @@
 .settings-row .s-label { font-weight: 550; font-size: var(--fs-sm); }
 .settings-row .s-desc { color: var(--text-muted); font-size: var(--fs-xs); margin-top: 2px; }
 
+/* credential / developer-app panel */
+.cred-panel { border-top: 1px solid var(--border); }
+.cred-summary {
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  padding: 12px 20px; font-size: var(--fs-sm); font-weight: 540; color: var(--text-muted);
+  list-style: none; user-select: none;
+}
+.cred-summary::-webkit-details-marker { display: none; }
+.cred-summary:hover { color: var(--text); }
+.cred-summary .i:first-child svg { width: 15px; height: 15px; }
+.cred-chevron { margin-left: auto; transition: transform var(--t-fast); }
+.cred-chevron svg { width: 16px; height: 16px; }
+details[open] .cred-chevron { transform: rotate(180deg); }
+.cred-body { padding: 4px 20px 20px; max-width: 560px; }
+.cred-hint { font-size: var(--fs-xs); color: var(--text-muted); margin-bottom: 8px; }
+.copy-row { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+.copy-code {
+  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-xs);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 8px 10px; overflow-x: auto; white-space: nowrap; color: var(--text);
+}
+.cred-label {
+  display: block; font-size: var(--fs-xs); font-weight: 560; color: var(--text-muted);
+  margin: 10px 0 5px;
+}
+.field {
+  width: 100%; font-family: inherit; font-size: var(--fs-sm); color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 9px 11px; transition: border-color var(--t-fast);
+}
+.field:focus { outline: none; border-color: var(--accent); }
+.field::placeholder { color: var(--text-faint); }
+.cred-doclink {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--fs-xs); color: var(--accent); text-decoration: none;
+}
+.cred-doclink svg { width: 13px; height: 13px; }
+
 .toggle {
   position: relative; width: 44px; height: 25px; border-radius: 999px;
   background: var(--surface-2); border: 1px solid var(--border-strong); cursor: pointer;

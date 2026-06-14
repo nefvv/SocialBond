@@ -5,7 +5,7 @@ SOCIALBOND_DEMO=0. Callers never branch on mode — they just ask for a client.
 """
 from __future__ import annotations
 
-from .. import config
+from .. import config, credentials
 from .base import PlatformClient
 from .demo import DemoClient
 from .real import InstagramClient, TikTokClient, YouTubeClient
@@ -18,8 +18,13 @@ _REAL = {
 
 
 def get_client(platform: str, account: dict | None = None) -> PlatformClient:
+    """Real client when this platform is configured + live, else the demo client.
+
+    The decision is per-platform, so you can connect one real account while the
+    others stay in demo.
+    """
     if platform not in config.PLATFORMS:
         raise ValueError(f"unknown platform: {platform}")
-    if config.DEMO_MODE:
-        return DemoClient(platform, account)
-    return _REAL[platform](account)
+    if credentials.is_live(platform):
+        return _REAL[platform](account)
+    return DemoClient(platform, account)

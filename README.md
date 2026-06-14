@@ -91,9 +91,16 @@ Everything is live and interactive against a local SQLite database:
 
 ## Going live (real platform APIs)
 
-Set `SOCIALBOND_DEMO=0` and provide OAuth credentials per platform, then run as
-usual. The same client layer that powers demo mode calls the real APIs (see
-[server/platforms/real.py](server/platforms/real.py)).
+**The easy way (recommended, works with the .exe):** open **Connections** in the
+app → **Start fresh — clear demo data** → on a platform expand **Set up real API
+access**, paste the Client ID/Secret from that platform's developer portal, then
+**Connect** and **Import my videos**. Credentials are stored encrypted; each
+platform switches to live independently. Step-by-step per platform (TikTok,
+YouTube, Instagram) is in **[CONNECTING_ACCOUNTS.md](CONNECTING_ACCOUNTS.md)**.
+
+**The headless way (servers/automation):** set `SOCIALBOND_DEMO=0` and provide
+OAuth credentials per platform via environment variables, then run as usual. The
+same client layer powers both (see [server/platforms/real.py](server/platforms/real.py)).
 
 ```bash
 export SOCIALBOND_DEMO=0
