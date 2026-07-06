@@ -27,17 +27,20 @@ API access — but the app walks you through it.
 ## TikTok
 
 ⚠️ **TikTok does not allow `localhost` redirect URIs** (Google does; TikTok
-doesn't). You need a public **https** URL on a domain you control that *forwards*
-the sign-in back to the app. We do this with a tiny "bridge" page.
+doesn't — and neither does Instagram). You need a public **https** URL on a
+domain you control that *forwards* the sign-in back to the app. We do this with
+a tiny "bridge" page — **the same hosted page serves both TikTok and Instagram**
+(it reads the platform from the OAuth `state` parameter).
 
 ### Step A — host the bridge page (one time)
 
-1. Take the file **[tools/tiktok-oauth-bridge.html](tools/tiktok-oauth-bridge.html)**
+1. Take the file **[tools/oauth-bridge.html](tools/oauth-bridge.html)**
    and upload it to your own website over **https**, e.g. at
    `https://yourdomain.com/sb-callback.html` (any path is fine).
    *(If you run SocialBond on a non-default port, edit the `PORT` value near the
    bottom of the file first. Default is 8765.)*
-2. Note the final public URL — that's your **redirect URL**.
+2. Note the final public URL — that's your **redirect URL** for TikTok *and*
+   Instagram.
 
 ### Step B — create the TikTok app
 
@@ -87,24 +90,57 @@ SocialBond must be byte-for-byte identical, and your site must be https.
 
 ---
 
-## Instagram  (most involved)
+## Instagram
 
-**Redirect URL to register:** `http://127.0.0.1:8765/api/oauth/instagram/callback`
+Uses the **“Instagram API with Instagram Login”** — you log in with Instagram
+directly. **No Facebook Page link and no app review** are needed to read your
+own account. Two things are still required:
 
-Prerequisites the Graph API requires (not optional):
-- Your Instagram account must be a **Professional** account (Business or Creator).
-- It must be **linked to a Facebook Page**.
+- Your Instagram account must be a **Professional** account (Business or
+  Creator) — free to switch: IG app → Settings → Account type.
+- The redirect URL must be **https**, so Instagram reuses the **same bridge
+  page URL** you already host for TikTok (Step A above).
 
-1. Convert your IG account to Professional (IG app → Settings → Account type).
-2. Link it to a Facebook Page (IG app → Settings → linked accounts, or from the
-   Page settings).
-3. Go to **https://developers.facebook.com/apps/ → Create app** (type: Business).
-4. Add **Instagram Graph API** (and Facebook Login) to the app.
-5. Under **Facebook Login → Settings → Valid OAuth Redirect URIs**, add the
-   redirect URL above.
-6. While in development mode, add yourself as a **tester/role** on the app.
-7. Copy the **App ID** and **App Secret** into SocialBond → **Save & enable live
-   → Connect (real) → Import my videos**.
+1. Go to **https://developers.facebook.com/apps/ → Create app**. When asked for
+   a use case, pick **“Instagram”** (this creates the app with Instagram API
+   with Instagram Login).
+2. In the app: **Instagram → API setup with Instagram business login**. Note the
+   **Instagram App ID** and **Instagram App Secret** shown there (these are what
+   SocialBond needs — *not* the Meta app ID on the dashboard).
+3. Under **Business login settings → OAuth redirect URIs**, add your **bridge
+   URL** (e.g. `https://yourdomain.com/sb-callback.html`). Save.
+4. While the app is in development mode, add your Instagram account as an
+   **Instagram Tester**: App roles → Roles → Add people → Instagram Tester,
+   then accept the invite in the Instagram app (Settings → Website permissions
+   → Apps and websites → Tester invites).
+5. In SocialBond: **Connections → Instagram → Set up real API access** → set the
+   **Redirect URI** field to your bridge URL → paste the **Instagram App ID**
+   and **App Secret** → **Save & enable live**.
+6. **Connect (real)** → approve in the browser → **Import my videos**.
+
+### Instagram without the API — import your data export
+
+If you'd rather skip the Meta developer setup entirely, you can fill the matrix
+from Instagram's official data download instead:
+
+1. Instagram app or web → **Accounts Center → Your information and permissions
+   → Download your information** → *Some of your information* → pick
+   **Posts** (and Reels if listed) → format **JSON** → request the download.
+2. When the archive arrives (usually within minutes for posts only), unzip it
+   and find `your_instagram_activity/media/posts_1.json` (and `reels.json` if
+   you have reels).
+3. In SocialBond: **Connections → Instagram → Import data export…** → select
+   those JSON file(s).
+
+What you get: every video appears in the matrix and counts for present/missing
+detection. What you don't get: like/view counts and links to the posts (the
+export doesn't contain them — they show as "—").
+
+**Mixing both is safe, in either order.** Videos are matched by their publish
+time, so an export import never re-adds videos the API already imported, and a
+later API import upgrades export-imported rows in place (adding the real link
+and metrics) instead of duplicating them. Re-importing the same export file is
+also harmless.
 
 ---
 

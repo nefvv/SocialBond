@@ -15,6 +15,21 @@ from . import accounts as accounts_svc
 
 _METRIC_KEYS = ("views", "likes", "shares", "comments")
 
+# Format filter: at/below this duration a work counts as short-form (TikTok /
+# Reel / YouTube Short). Platforms don't flag "is a short" in their read APIs,
+# so duration is the honest signal we have.
+SHORT_MAX_SECONDS = 90
+
+
+def _is_short(item: dict) -> bool:
+    """Short-form = duration ≤ SHORT_MAX_SECONDS. Instagram doesn't expose
+    duration, so an unknown-duration work counts as short-form unless it is
+    also on YouTube (where duration is always known and would have been set)."""
+    d = item["duration_seconds"]
+    if d is not None:
+        return d <= SHORT_MAX_SECONDS
+    return "youtube" not in item["present_platforms"]
+
 
 def _combine(cells: dict) -> dict:
     """Sum each metric across present platforms; None if no platform exposes it."""
@@ -71,10 +86,13 @@ def _assemble(conn, works: list) -> list[dict]:
     return out
 
 
-def list_works(sort: str = "date", filt: str = "all") -> dict:
+def list_works(sort: str = "date", filt: str = "all",
+               platform: str = "", fmt: str = "all") -> dict:
     with db.cursor() as conn:
         works = conn.execute("SELECT * FROM work").fetchall()
         items = _assemble(conn, works)
+    for i in items:
+        i["is_short"] = _is_short(i)
 
     if filt == "missing":
         items = [i for i in items if i["missing_count"] > 0]
@@ -82,6 +100,14 @@ def list_works(sort: str = "date", filt: str = "all") -> dict:
         items = [i for i in items if i["missing_count"] == 0]
     elif filt in config.PLATFORMS:
         items = [i for i in items if filt in i["missing_platforms"]]
+
+    if platform in config.PLATFORMS:  # only works posted on this platform
+        items = [i for i in items if platform in i["present_platforms"]]
+
+    if fmt == "short":
+        items = [i for i in items if i["is_short"]]
+    elif fmt == "long":
+        items = [i for i in items if not i["is_short"]]
 
     if sort == "views":
         items.sort(key=lambda i: i["combined"]["views"] or 0, reverse=True)
@@ -146,6 +172,9 @@ def refresh_metrics() -> dict:
             with db.cursor() as conn:
                 tokens = accounts_svc.ensure_fresh_token(conn, acct)
             client = get_client(platform, {"access_token": tokens.get("access_token")})
+            # many posts -> several chunked calls; ride out the per-minute
+            # rate limit (TikTok: 6/min) instead of failing mid-refresh
+            client.wait_on_limit = True
             fetched = client.fetch_metrics(list(id_by_pid.keys()))
             with db.cursor() as conn:
                 for pid, m in fetched.items():

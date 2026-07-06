@@ -23,6 +23,7 @@ from .platforms import demo_data
 from .services import accounts as accounts_svc
 from .services import activity as activity_svc
 from .services import analytics as analytics_svc
+from .services import ig_export as ig_export_svc
 from .services import ingest as ingest_svc
 from .services import reconcile as reconcile_svc
 from .services import videos as videos_svc
@@ -154,6 +155,18 @@ def _import_videos(req: Request):
         raise ApiError(400, str(e))
 
 
+@route("POST", r"/api/accounts/instagram/import-export")
+def _import_ig_export(req: Request):
+    files = (req.body or {}).get("files") or []
+    if not files:
+        raise ApiError(400, "No files received — choose posts_1.json and/or "
+                            "reels.json from your Instagram data export.")
+    try:
+        return ig_export_svc.import_export(files)
+    except ValueError as e:
+        raise ApiError(400, str(e))
+
+
 @route("POST", r"/api/demo/start-fresh")
 def _start_fresh(req: Request):
     return accounts_svc.start_fresh()
@@ -216,7 +229,8 @@ def _refresh_all(req: Request):
 @route("GET", r"/api/videos")
 def _videos(req: Request):
     return videos_svc.list_works(
-        sort=req.query.get("sort", "date"), filt=req.query.get("filter", "all"))
+        sort=req.query.get("sort", "date"), filt=req.query.get("filter", "all"),
+        platform=req.query.get("platform", ""), fmt=req.query.get("format", "all"))
 
 
 @route("GET", r"/api/videos/(?P<work_id>\d+)")
@@ -418,11 +432,25 @@ def _flatten_query(raw_query: str) -> dict:
     return {k: v[0] for k, v in parse_qs(raw_query).items()}
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR lets a SECOND instance bind the same port and
+    # the two then split requests unpredictably — after an update, the browser
+    # may keep hitting the old exe's stale UI. Bind exclusively and fail loudly.
+    allow_reuse_address = os.name != "nt"
+
+
 def run() -> None:
     bootstrap()
-    httpd = ThreadingHTTPServer((config.HOST, config.PORT), Handler)
     mode = "DEMO" if config.DEMO_MODE else "LIVE"
     url = f"http://{config.HOST}:{config.PORT}"
+    try:
+        httpd = _ExclusiveServer((config.HOST, config.PORT), Handler)
+    except OSError:
+        print(f"\n  SocialBond is already running — port {config.PORT} is in use.")
+        print(f"  Close the other SocialBond window first (or just use {url}).")
+        if config.FROZEN:
+            input("  Press Enter to close this window.")
+        return
     print(f"\n  SocialBond v{config.VERSION}  [{mode} mode]")
     print(f"  Dashboard:  {url}")
     print(f"  Data dir:   {config.DATA_DIR}")

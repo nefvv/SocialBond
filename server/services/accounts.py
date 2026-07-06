@@ -98,7 +98,10 @@ def begin_connect(platform: str) -> dict:
     if platform not in config.PLATFORMS:
         raise ValueError("unknown platform")
     client = get_client(platform)
-    state = secrets.token_urlsafe(24)
+    # The platform prefix lets the self-hosted https bridge page route the
+    # redirect back to the right local callback (TikTok and Instagram both
+    # reject localhost redirect URIs, so one bridge URL serves them all).
+    state = f"{platform}.{secrets.token_urlsafe(24)}"
     verifier = secrets.token_urlsafe(48)
     with db.cursor() as conn:
         conn.execute(

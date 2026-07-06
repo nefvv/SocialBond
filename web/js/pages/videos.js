@@ -19,6 +19,19 @@ const FILTERS = [
   ["missing", "Missing ≥1"],
   ["complete", "On all 3"],
 ];
+// show only works that ARE posted on this platform
+const PLATFORM_FILTERS = [
+  ["", "Any platform"],
+  ["tiktok", "TikTok"],
+  ["instagram", "Instagram"],
+  ["youtube", "YouTube"],
+];
+// short-form (TikTok / Reel / Short, ≤90s) vs longer videos
+const FORMATS = [
+  ["all", "Any length"],
+  ["long", "Videos"],
+  ["short", "Shorts"],
+];
 const SORTS = [
   ["date", "Recent"],
   ["views", "Top views"],
@@ -28,11 +41,14 @@ const SORTS = [
 export async function render(ctx, main) {
   const sort = ctx.query.sort || "date";
   const filter = ctx.query.filter || "all";
+  const platform = ctx.query.platform || "";
+  const format = ctx.query.format || "all";
 
   mount(main, skeleton());
   let data;
   try {
-    data = await get(`videos:${sort}:${filter}`, () => api.videos(sort, filter));
+    data = await get(`videos:${sort}:${filter}:${platform}:${format}`,
+      () => api.videos(sort, filter, platform, format));
   } catch (e) {
     return mount(main, h("div.page", banner({ kind: "danger", title: "Couldn't load videos", sub: e.message })));
   }
@@ -40,7 +56,7 @@ export async function render(ctx, main) {
   const page = h("div.page",
     pageHeader("Videos", "Which videos exist on which platform — and which are missing",
       [refreshButton(() => render(ctx, main))]),
-    toolbar(sort, filter, data.count),
+    toolbar({ sort, filter, platform, format }, data.count),
     matrix(data));
 
   mount(main, page);
@@ -49,17 +65,21 @@ export async function render(ctx, main) {
   else closeDrawer();
 }
 
-function toolbar(sort, filter, count) {
-  const go = (patch) => navigate("videos", { sort, filter, ...patch });
+function toolbar(q, count) {
+  const go = (patch) => navigate("videos", { ...q, ...patch });
   return h("div.matrix-toolbar",
-    seg(FILTERS, filter, (val) => go({ filter: val })),
+    seg(FILTERS, q.filter, (val) => go({ filter: val })),
+    seg(PLATFORM_FILTERS, q.platform, (val) => go({ platform: val }),
+      "Show only videos that are posted on this platform"),
+    seg(FORMATS, q.format, (val) => go({ format: val }),
+      "Shorts = short-form content (TikToks, Reels, YouTube Shorts — 90s or less)"),
     h("div.toolbar-spacer"),
     h("span.result-count", `${count} video${count === 1 ? "" : "s"}`),
-    seg(SORTS, sort, (val) => go({ sort: val })));
+    seg(SORTS, q.sort, (val) => go({ sort: val })));
 }
 
-function seg(options, active, onPick) {
-  return h("div.seg",
+function seg(options, active, onPick, title) {
+  return h("div.seg", title ? { title } : {},
     ...options.map(([val, label]) =>
       h("button" + (val === active ? ".active" : ""), { onClick: () => onPick(val) }, label)));
 }

@@ -107,6 +107,12 @@ function connectionCard(a, cred, reload) {
 
 function connActions(a, cred, reload) {
   const acts = [];
+  if (a.platform === "instagram") {
+    acts.push(h("button.btn.btn-sm" + (a.status === "connected" ? ".btn-ghost" : ""), {
+      title: "No developer app needed — import the JSON files from Instagram's “Download your information” (Accounts Center). Already-tracked videos are never doubled up.",
+      onClick: () => doExportImport(reload),
+    }, icon(ICONS.arrowUp), "Import data export…"));
+  }
   if (a.status === "connected") {
     if (cred.live) {
       acts.push(h("button.btn.btn-sm.btn-primary", { onClick: () => doImport(a, reload) },
@@ -148,6 +154,8 @@ function credentialPanel(a, cred, reload) {
 
   const redirectHint = platform === "tiktok"
     ? "TikTok rejects localhost. Host the bridge page on your own https domain (see guide), then put that URL here AND in TikTok — they must match exactly."
+    : platform === "instagram"
+    ? "Instagram requires an https redirect. Reuse the same bridge page URL you host for TikTok — put it here AND in the Meta portal, byte-for-byte."
     : "Register this exact URL in the developer portal. Use the Copy button so it matches exactly.";
 
   const save = h("button.btn.btn-sm.btn-primary", {
@@ -218,12 +226,43 @@ async function doImport(a, reload) {
     invalidate();
     const took = res.elapsed_seconds > 5 ? ` in ${Math.round(res.elapsed_seconds)}s` : "";
     toast(`Imported ${res.imported} video${res.imported === 1 ? "" : "s"} from ${a.label}${took}` +
-      (res.skipped ? ` (${res.skipped} already tracked)` : ""), "success", 7000);
+      (res.updated ? `, matched ${res.updated} from your earlier export import` : "") +
+      (res.skipped ? ` (${res.skipped} already tracked)` : ""), "success", 8000);
     reload();
   } catch (e) {
     if (dismiss) dismiss();
     toast(e.message, "error", 9000);
   }
+}
+
+// Import videos from Instagram's official data export (Accounts Center →
+// "Download your information" → JSON). Works without any API credentials;
+// the server skips videos that are already tracked, from either source.
+function doExportImport(reload) {
+  const input = h("input", { type: "file", accept: ".json,application/json", multiple: true });
+  input.onchange = async () => {
+    const files = [...input.files];
+    if (!files.length) return;
+    const payload = [];
+    for (const f of files) payload.push({ name: f.name, text: await f.text() });
+    const dismiss = toast("Importing your Instagram data export…", "info", 60000);
+    try {
+      const res = await api.importInstagramExport(payload);
+      if (dismiss) dismiss();
+      invalidate();
+      if (!res.total) {
+        toast("No videos found in those files — pick posts_1.json and/or reels.json from the export's your_instagram_activity/media folder.", "error", 12000);
+        return;
+      }
+      toast(`Imported ${res.imported} video${res.imported === 1 ? "" : "s"} from your export` +
+        (res.skipped ? ` (${res.skipped} already tracked — not doubled)` : ""), "success", 8000);
+      reload();
+    } catch (e) {
+      if (dismiss) dismiss();
+      toast(e.message, "error", 10000);
+    }
+  };
+  input.click();
 }
 
 async function doConnect(a, reload, isReauth) {

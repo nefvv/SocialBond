@@ -80,14 +80,13 @@ PLATFORM_META = {
         "color": "#E1306C",
         "accent": "#F77737",
         "rate_limit": {"kind": "per_hour", "limit": 200},
+        # "Instagram API with Instagram Login" (2024+): authenticates the IG
+        # professional account directly — no linked Facebook Page, no Facebook
+        # Login. Data calls go to graph.instagram.com.
         "oauth": {
-            "authorize_url": "https://api.instagram.com/oauth/authorize",
-            "token_url": "https://graph.facebook.com/v19.0/oauth/access_token",
-            "scopes": [
-                "instagram_basic",
-                "instagram_manage_insights",
-                "pages_show_list",
-            ],
+            "authorize_url": "https://www.instagram.com/oauth/authorize",
+            "token_url": "https://api.instagram.com/oauth/access_token",
+            "scopes": ["instagram_business_basic"],
         },
         # Shares are not exposed for every IG account type (FR-9 / NFR-5).
         "metrics": {"views": True, "likes": True, "comments": True, "shares": False},

@@ -43,8 +43,9 @@ export const api = {
   simulateExpiry: (p) => request("POST", `/api/accounts/${p}/simulate-expiry`),
   analytics: () => request("GET", "/api/analytics"),
   refreshAll: () => request("POST", "/api/refresh"),
-  videos: (sort, filter) =>
-    request("GET", `/api/videos?sort=${encodeURIComponent(sort)}&filter=${encodeURIComponent(filter)}`),
+  videos: (sort, filter, platform, format) =>
+    request("GET", `/api/videos?sort=${encodeURIComponent(sort)}&filter=${encodeURIComponent(filter)}` +
+      `&platform=${encodeURIComponent(platform || "")}&format=${encodeURIComponent(format || "all")}`),
   video: (id) => request("GET", `/api/videos/${id}`),
   reconcile: () => request("GET", "/api/reconcile"),
   confirmProposal: (id) => request("POST", `/api/reconcile/proposals/${id}/confirm`),
@@ -59,4 +60,6 @@ export const api = {
   saveCredentials: (p, body) => request("POST", `/api/accounts/${p}/credentials`, body),
   clearCredentials: (p) => request("POST", `/api/accounts/${p}/credentials/clear`),
   importVideos: (p) => request("POST", `/api/accounts/${p}/import`),
+  importInstagramExport: (files) =>
+    request("POST", "/api/accounts/instagram/import-export", { files }),
 };

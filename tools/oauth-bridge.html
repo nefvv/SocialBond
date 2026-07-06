@@ -35,9 +35,15 @@
   <script>
     // ---- config: change ONLY if you run SocialBond on a different port ----
     var PORT = 8765;
-    var PLATFORM = "tiktok";
+    var DEFAULT_PLATFORM = "tiktok";
     // -----------------------------------------------------------------------
-    var target = "http://127.0.0.1:" + PORT + "/api/oauth/" + PLATFORM + "/callback" +
+    // SocialBond prefixes the OAuth `state` with the platform name, so this
+    // one page can be the registered redirect URL for TikTok AND Instagram.
+    var platform = DEFAULT_PLATFORM;
+    var state = new URLSearchParams(window.location.search).get("state") || "";
+    var m = /^(tiktok|instagram|youtube)\./.exec(state);
+    if (m) platform = m[1];
+    var target = "http://127.0.0.1:" + PORT + "/api/oauth/" + platform + "/callback" +
       (window.location.search || "");
     document.getElementById("continue").href = target;
     // auto-forward (top-level navigation from https -> http://127.0.0.1 is allowed)

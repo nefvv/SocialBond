@@ -107,7 +107,7 @@ export SOCIALBOND_DEMO=0
 
 # YouTube / Google
 export YOUTUBE_CLIENT_ID=...        YOUTUBE_CLIENT_SECRET=...
-# Instagram (Graph API — requires a Professional account + reviewed Meta app)
+# Instagram (Instagram API with Instagram Login — Professional account, no FB Page)
 export INSTAGRAM_CLIENT_ID=...      INSTAGRAM_CLIENT_SECRET=...
 # TikTok (requires an approved app for read access)
 export TIKTOK_CLIENT_ID=...         TIKTOK_CLIENT_SECRET=...
@@ -199,7 +199,9 @@ added later without rework.
 ## Limitations (per spec §9)
 
 - Read-only by design; publishing is the optional extension and is out of scope.
-- Live Instagram access needs a Professional account linked to a Facebook Page
-  and a reviewed Meta app; live TikTok read access needs an approved app.
+- Live Instagram access needs a Professional (Business/Creator) account and a
+  Meta app with Instagram Login (no Facebook Page and no review for your own
+  data); TikTok and Instagram both require an https redirect — the bundled
+  bridge page (`tools/oauth-bridge.html`) serves both.
 - Some metrics (e.g. shares on Instagram/YouTube) aren't exposed uniformly and
   show as "—", never a fabricated zero.
